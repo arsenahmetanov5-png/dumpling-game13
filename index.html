@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Dumpling Run</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background: #000; display: flex; justify-content: center; align-items: center; width: 100vw; height: 100vh; overflow: hidden; touch-action: none; }
+        #game-container { width: 100%; height: 100%; }
+        canvas { display: block; margin: 0 auto; }
+    </style>
+</head>
+<body>
+    <div id="game-container"></div>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.70.0/dist/phaser.min.js"></script>
+    <script>
+        const CONFIG = {
+            WIDTH: 1280, HEIGHT: 720,
+            COLORS: { COMMON: 0x9b9b9b, UNCOMMON: 0x1eff00, RARE: 0x0070dd, EPIC: 0xa335ee, LEGENDARY: 0xff8000, MYTHIC: 0xff3366 },
+            RARITY_NAMES: ['Common','Uncommon','Rare','Epic','Legendary','Mythic'],
+            DUMPLINGS: [
+                { id:0, rarity:'Common' },{ id:1, rarity:'Common' },{ id:2, rarity:'Common' },{ id:3, rarity:'Common' },{ id:4, rarity:'Common' },
+                { id:5, rarity:'Common' },{ id:6, rarity:'Common' },{ id:7, rarity:'Common' },{ id:8, rarity:'Common' },{ id:9, rarity:'Common' },
+                { id:10, rarity:'Uncommon' },{ id:11, rarity:'Uncommon' },{ id:12, rarity:'Uncommon' },{ id:13, rarity:'Uncommon' },
+                { id:14, rarity:'Uncommon' },{ id:15, rarity:'Uncommon' },{ id:16, rarity:'Uncommon' },{ id:17, rarity:'Uncommon' },
+                { id:18, rarity:'Rare' },{ id:19, rarity:'Rare' },{ id:20, rarity:'Rare' },{ id:21, rarity:'Rare' },{ id:22, rarity:'Rare' },{ id:23, rarity:'Rare' },
+                { id:24, rarity:'Epic' },{ id:25, rarity:'Epic' },{ id:26, rarity:'Epic' },
+                { id:27, rarity:'Legendary' },{ id:28, rarity:'Legendary' },{ id:29, rarity:'Mythic' }
+            ],
+            BOXES: [
+                { id:'basic', name:'Basic Box', price:100, color:0x888888, chances:[80,15,5,0,0,0] },
+                { id:'premium', name:'Premium Box', price:300, color:0x44aa44, chances:[50,30,15,5,0,0] },
+                { id:'epic', name:'Epic Box', price:800, color:0x9933cc, chances:[20,30,30,15,5,0] },
+                { id:'legendary', name:'Legendary Box', price:2000, color:0xff8800, chances:[0,10,25,35,25,5] },
+                { id:'mythic', name:'Mythic Box', price:5000, color:0xff3366, chances:[0,0,10,25,35,30] },
+                { id:'secret', name:'Secret Box', price:15000, color:0xffdd00, chances:[0,0,0,10,30,60] }
+            ],
+            DAILY_REWARDS: [
+                { day:1, coins:100 },{ day:2, coins:150 },{ day:3, box:'basic' },{ day:4, coins:200 },{ day:5, box:'premium' },
+                { day:6, coins:250 },{ day:7, coins:300 },{ day:8, coins:350 },{ day:9, box:'epic' },{ day:10, coins:400 },
+                { day:11, coins:450 },{ day:12, box:'premium' },{ day:13, coins:500 },{ day:14, coins:550 },
+                { day:15, coins:600 },{ day:16, box:'legendary' },{ day:17, coins:700 },{ day:18, coins:800 },
+                { day:19, box:'epic' },{ day:20, coins:900 },{ day:21, coins:1000 },{ day:22, coins:1100 },
+                { day:23, box:'mythic' },{ day:24, coins:1200 },{ day:25, coins:1300 },{ day:26, box:'legendary' },
+                { day:27, coins:1500 },{ day:28, coins:1700 },{ day:29, coins:2000 },{ day:30, box:'secret' }
+            ],
+            ACHIEVEMENTS: [
+                { id:1, name:'Первый пельмень', desc:'Откройте 1 пельменя', check: s => s.totalOpened >= 1 },
+                { id:2, name:'Коллекционер', desc:'Откройте 10 пельменей', check: s => s.totalOpened >= 10 },
+                { id:3, name:'Фанатик', desc:'Откройте 30 пельменей', check: s => s.totalOpened >= 30 },
+                { id:4, name:'Мастер коробок', desc:'Купите 5 коробок', check: s => s.boxesOpened >= 5 },
+                { id:5, name:'Эпическая удача', desc:'Найдите эпический', check: s => s.epicFound },
+                { id:6, name:'Легендарный миг', desc:'Найдите легендарный', check: s => s.legendaryFound },
+                { id:7, name:'Мифический сюрприз', desc:'Найдите мифический', check: s => s.mythicFound },
+                { id:8, name:'Бегун', desc:'500 очков в Runner', check: s => s.runnerHighscore >= 500 },
+                { id:9, name:'Половина коллекции', desc:'Соберите 15 пельменей', check: s => s.uniqueOpened >= 15 },
+                { id:10, name:'Полная коллекция', desc:'Соберите всех 30', check: s => s.uniqueOpened >= 30 }
+            ]
+        };
+
+        const SKINS_LIST = CONFIG.DUMPLINGS.map((d, i) => ({
+            id: i === 0 ? 'default' : 'skin_' + i,
+            rarity: d.rarity,
+            color: CONFIG.COLORS[d.rarity.toUpperCase()]
+        }));
+
+        class SaveManager {
+            constructor() {
+                this.defaultData = {
+                    coins:500, totalOpened:0, boxesOpened:0, uniqueOpened:0, collection:{}, achievements:{},
+                    loginStreak:0, lastLoginDate:null, dailyClaimed:{}, runnerHighscore:0,
+                    runnerJumps:0, runnerGames:0, epicFound:false, legendaryFound:false, mythicFound:false,
+                    equippedSkin:'default', settings:{ music:true, sfx:true }
+                };
+                this.data = this.load();
+            }
+            load() { try { const s = localStorage.getItem('dumpling_save'); if (s) return Object.assign({}, this.defaultData, JSON.parse(s)); } catch(e) {} return {...this.defaultData}; }
+            save() { try { localStorage.setItem('dumpling_save', JSON.stringify(this.data)); } catch(e) {} }
+            get(k) { return this.data[k]; } set(k, v) { this.data[k] = v; this.save(); }
+            add(k, v) { this.data[k] += v; this.save(); }
+            addOpened(d) {
+                this.data.totalOpened++;
+                if (!this.data.collection[d.id]) { this.data.collection[d.id] = { count:0, firstDate:Date.now() }; this.data.uniqueOpened++; }
+                this.data.collection[d.id].count++;
+                if (d.rarity === 'Epic') this.data.epicFound = true;
+                if (d.rarity === 'Legendary') this.data.legendaryFound = true;
+                if (d.rarity === 'Mythic') this.data.mythicFound = true;
+                this.save();
+            }
+            equipSkin(id) { this.data.equippedSkin = id; this.save(); }
+            getCollection() { return this.data.collection; }
+        }
+        const saveManager = new SaveManager();
+
+        class AudioManager {
+            constructor(s) { this.scene = s; try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) {} }
+            playTone(f, d, t='sine', v=0.2) {
+                if (!this.ctx) return;
+                const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+                o.type = t; o.frequency.setValueAtTime(f, this.ctx.currentTime);
+                g.gain.setValueAtTime(v, this.ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + d);
+                o.connect(g); g.connect(this.ctx.destination); o.start(); o.stop(this.ctx.currentTime + d);
+            }
+            playBuy() { this.playTone(600,0.15,'square',0.2); setTimeout(()=>this.playTone(800,0.15,'square',0.2),150); }
+            playOpen() { this.playTone(400,0.3,'triangle',0.3); }
+            playJump() { this.playTone(250,0.1,'square',0.15); }
+            playButton() { this.playTone(500,0.08,'sine',0.15); }
+            playCollect() { this.playTone(1000,0.2,'sine',0.25); }
+            playDeath() { this.playTone(150,0.3,'sawtooth',0.2); }
+        }
+
+        class Effects {
+            constructor(s) { this.scene = s; }
+            particles(x, y, c, n=25) { for (let i=0; i<n; i++) { const p = this.scene.add.circle(x, y, Phaser.Math.Between(3,8), c, 0.8); this.scene.tweens.add({ targets:p, x:x+Phaser.Math.Between(-120,120), y:y+Phaser.Math.Between(-120,120), alpha:0, scale:0, duration:700, onComplete:()=>p.destroy() }); } }
+            confetti(x, y, n=30) { const colors = [0xff0000,0x00ff00,0x0000ff,0xffff00,0xff00ff,0x00ffff]; for (let i=0; i<n; i++) { const r = this.scene.add.rectangle(x, y, Phaser.Math.Between(6,16), Phaser.Math.Between(4,10), Phaser.Utils.Array.GetRandom(colors), 0.9); this.scene.tweens.add({ targets:r, x:x+Phaser.Math.Between(-180,180), y:y+Phaser.Math.Between(-250,50), angle:Phaser.Math.Between(0,720), alpha:0, duration:1800, onComplete:()=>r.destroy() }); } }
+            screenShake(i=6, d=250) { this.scene.cameras.main.shake(d, i/1000); }
+            floatingText(x, y, t, c='#fff') { const txt = this.scene.add.text(x, y, t, { fontSize:'34px', fontFamily:'Arial', color:c, stroke:'#000', strokeThickness:4, fontStyle:'bold' }).setOrigin(0.5); this.scene.tweens.add({ targets:txt, y:y-150, alpha:0, duration:1500, onComplete:()=>txt.destroy() }); }
+        }
+
+        class UIHelper {
+            static createButton(s, x, y, t, cb, size='medium', color=0x4a90e2) {
+                const w = size==='large'?480:380, h = size==='large'?110:90;
+                const btn = s.add.container(x, y);
+                const sh = s.add.rectangle(5,5,w,h,0x000000,0.5);
+                const bg = s.add.rectangle(0,0,w,h,color,0.95).setStrokeStyle(4,0xffffff,0.9);
+                const inner = s.add.rectangle(0,0,w-10,h-10,0xffffff,0.12);
+                const txt = s.add.text(0,0,t,{fontSize:size==='large'?'38px':'30px',fontFamily:'Arial',color:'#fff',fontStyle:'bold',stroke:'#000',strokeThickness:4,shadow:{offsetX:3,offsetY:3,color:'#000',blur:8,fill:true}}).setOrigin(0.5);
+                btn.add([sh,bg,inner,txt]);
+                bg.setInteractive({useHandCursor:true});
+                bg.on('pointerover',()=>{s.tweens.add({targets:btn,scaleX:1.06,scaleY:1.06,duration:100});bg.setStrokeStyle(4,0xffdd00,1);});
+                bg.on('pointerout',()=>{s.tweens.add({targets:btn,scaleX:1,scaleY:1,duration:100});bg.setStrokeStyle(4,0xffffff,0.9);});
+                bg.on('pointerdown',()=>{s.tweens.add({targets:btn,scaleX:0.96,scaleY:0.96,duration:50});s.audio?.playButton();});
+                bg.on('pointerup',()=>{s.tweens.add({targets:btn,scaleX:1.06,scaleY:1.06,duration:100});cb();});
+                return btn;
+            }
+        }
+
+        class BootScene extends Phaser.Scene {
+            constructor() { super('BootScene'); }
+            preload() {
+                const pb = this.add.graphics();
+                pb.fillStyle(0x333333,1);pb.fillRoundedRect(CONFIG.WIDTH/2-160,CONFIG.HEIGHT/2-30,320,60,16);
+                const lt = this.add.text(CONFIG.WIDTH/2,CONFIG.HEIGHT/2-60,'🥟 Загрузка...',{fontSize:'24px',fontFamily:'Arial',color:'#ffdd00'}).setOrigin(0.5);
+                const pt = this.add.text(CONFIG.WIDTH/2,CONFIG.HEIGHT/2,'0%',{fontSize:'22px',fontFamily:'Arial',color:'#fff'}).setOrigin(0.5);
+                this.load.on('progress',v=>{pb.clear();pb.fillStyle(0xffdd00,1);pb.fillRoundedRect(CONFIG.WIDTH/2-150,CONFIG.HEIGHT/2-20,300*v,40,10);pt.setText(Math.floor(v*100)+'%');});
+                this.load.on('complete',()=>{pb.destroy();pt.destroy();lt.destroy();});
+
+                for (let i=0;i<30;i++) {
+                    this.load.image('dumpling_'+i,'assets/dumplings/dumpling_'+i+'.png');
+                    const skinId = i===0?'default':'skin_'+i;
+                    this.load.image('runner_'+skinId,'assets/dumplings/dumpling_'+i+'.png');
+                }
+                ['basic','premium','epic','legendary','mythic','secret'].forEach(id=>this.load.image('box_'+id,'assets/boxes/box_'+id+'.png'));
+                for (let i=0;i<5;i++) this.load.image('obs_'+i,'assets/runner/obs_'+i+'.png');
+                this.load.image('bg_runner','assets/runner/bg.png');
+                this.load.image('menu_bg','assets/ui/menu_bg.png');
+                ['play','shop','skins','achievements','daily','settings','back'].forEach(id=>this.load.image('btn_'+id,'assets/ui/btn_'+id+'.png'));
+                this.load.on('loaderror',file=>console.warn('⚠️ Не найден:',file.url));
+            }
+            create() {
+                if(!this.textures.exists('ground')){
+                    const g=this.add.graphics();
+                    g.fillStyle(0x4CAF50,1);g.fillRoundedRect(0,0,64,20,4);
+                    g.fillStyle(0x388E3C,1);g.fillRect(0,10,64,10);
+                    g.fillStyle(0x66BB6A,1);g.fillRect(0,0,64,4);
+                    g.lineStyle(1,0x81C784,1);
+                    for(let i=4;i<60;i+=8){g.beginPath();g.moveTo(i,4);g.lineTo(i-2,0);g.strokePath();g.beginPath();g.moveTo(i,4);g.lineTo(i+2,0);g.strokePath();}
+                    g.generateTexture('ground',64,20);g.destroy();
+                }
+                if(!this.textures.exists('bg_runner')){
+                    const g=this.add.graphics();
+                    g.fillGradientStyle(0x4FC3F7,0x4FC3F7,0xE1F5FE,0xE1F5FE);
+                    g.fillRect(0,0,1280,720);
+                    g.fillStyle(0xFFFFFF,0.6);
+                    g.fillCircle(150,120,40);g.fillCircle(190,100,50);g.fillCircle(230,120,40);
+                    g.fillCircle(900,180,35);g.fillCircle(940,160,45);g.fillCircle(980,180,35);
+                    g.generateTexture('bg_runner',1280,720);g.destroy();
+                }
+                ['play','shop','skins','achievements','daily','settings','back'].forEach(id=>{
+                    if(!this.textures.exists('btn_'+id)){const g=this.add.graphics();g.fillStyle(0x4a90e2,1);g.fillRoundedRect(0,0,200,55,12);g.generateTexture('btn_'+id,200,55);g.destroy();}
+                });
+                this.scene.start('MenuScene');
+            }
+        }
+
+        class ScrollableScene extends Phaser.Scene {
+            enableScroll(h){const c=this.cameras.main;c.setBounds(0,0,CONFIG.WIDTH,h);this.input.on('wheel',(p,g,dx,dy)=>{c.scrollY+=dy*0.5;c.scrollY=Phaser.Math.Clamp(c.scrollY,0,h-CONFIG.HEIGHT);});let d=false,ly;this.input.on('pointerdown',p=>{d=true;ly=p.y;});this.input.on('pointermove',p=>{if(!d)return;c.scrollY+=ly-p.y;c.scrollY=Phaser.Math.Clamp(c.scrollY,0,h-CONFIG.HEIGHT);ly=p.y;});this.input.on('pointerup',()=>{d=false;});}
+        }
+
+        class MenuScene extends Phaser.Scene {
+            constructor(){super('MenuScene');}
+            create(){
+                this.cameras.main.setBackgroundColor('#1a1a2e');
+                if(this.textures.exists('menu_bg'))this.add.image(CONFIG.WIDTH/2,CONFIG.HEIGHT/2,'menu_bg');
+                this.audio=new AudioManager(this);this.effects=new Effects(this);
+                for(let i=0;i<18;i++){const x=Phaser.Math.Between(0,CONFIG.WIDTH),y=Phaser.Math.Between(0,CONFIG.HEIGHT);const img=this.add.image(x,y,'dumpling_'+Phaser.Math.Between(0,29)).setScale(0.35).setAlpha(0.25);this.tweens.add({targets:img,y:y-80,x:x+30,alpha:0.08,duration:Phaser.Math.Between(3500,6500),yoyo:true,repeat:-1});}
+                const title=this.add.text(CONFIG.WIDTH/2,80,'🥟 Dumpling Run',{fontSize:'68px',fontFamily:'Arial',color:'#ffdd00',fontStyle:'bold',stroke:'#000',strokeThickness:8,shadow:{offsetX:4,offsetY:4,color:'#000',blur:12,fill:true}}).setOrigin(0.5);
+                this.tweens.add({targets:title,y:88,duration:2500,yoyo:true,repeat:-1,ease:'Sine.easeInOut'});
+                this.coinsText=this.add.text(50,30,'💰 '+saveManager.get('coins'),{fontSize:'30px',fontFamily:'Arial',color:'#ffaa00',fontStyle:'bold',stroke:'#000',strokeThickness:4});
+                const btns=[
+                    ['🏃 Играть',()=>this.scene.start('RunnerScene'),0x27ae60,'play'],
+                    ['🎁 Магазин',()=>this.scene.start('ShopScene'),0x2980b9,'shop'],
+                    ['🧥 Скины',()=>this.scene.start('SkinsScene'),0xd35400,'skins'],
+                    ['🏆 Достижения',()=>this.scene.start('AchievementsScene'),0xf39c12,'achievements'],
+                    ['🎁 Daily',()=>this.scene.start('DailyRewardScene'),0x16a085,'daily'],
+                    ['⚙ Настройки',()=>this.scene.start('SettingsScene'),0x7f8c8d,'settings']
+                ];
+                const sy=220,gap=105;
+                btns.forEach(([t,cb,cl,ik],i)=>{
+                    const y=sy+i*gap;
+                    if(this.textures.exists('btn_'+ik)){
+                        const b=this.add.image(CONFIG.WIDTH/2,y,'btn_'+ik).setInteractive({useHandCursor:true});
+                        b.setDisplaySize(480,110);
+                        b.on('pointerdown',()=>{this.audio?.playButton();cb();});
+                    } else {
+                        UIHelper.createButton(this,CONFIG.WIDTH/2,y,t,cb,'medium',cl);
+                    }
+                });
+                this.input.on('pointerdown',()=>{if(this.audio.ctx?.state==='suspended')this.audio.ctx.resume();});
+            }
+            update(){this.coinsText.setText('💰 '+saveManager.get('coins'));}
+        }
+
+        class ShopScene extends ScrollableScene {
+            constructor(){super('ShopScene');}
+            create(){
+                this.cameras.main.setBackgroundColor('#16213e');this.audio=new AudioManager(this);
+                this.add.text(CONFIG.WIDTH/2,40,'🎁 Магазин',{fontSize:'44px',fontFamily:'Arial',color:'#fff',fontStyle:'bold',stroke:'#000',strokeThickness:5}).setOrigin(0.5);
+                this.coinsText=this.add.text(20,20,'💰 '+saveManager.get('coins'),{fontSize:'26px',fontFamily:'Arial',color:'#ffaa00',fontStyle:'bold',stroke:'#000',strokeThickness:3});
+                let y=120;
+                CONFIG.BOXES.forEach((box,i)=>{
+                    const card=this.add.container(CONFIG.WIDTH/2,y);
+                    const sh=this.add.rectangle(3,3,1000,130,0x000000,0.3);
+                    const bg=this.add.rectangle(0,0,1000,130,box.color,0.9).setStrokeStyle(2,0xffffff,0.7);
+                    const icon=this.add.image(-430,-10,'box_'+box.id).setScale(0.7);
+                    const nm=this.add.text(-340,-45,box.name,{fontSize:'28px',fontFamily:'Arial',color:'#fff',fontStyle:'bold',stroke:'#000',strokeThickness:3});
+                    const pr=this.add.text(-340,5,box.price+' 💰',{fontSize:'24px',fontFamily:'Arial',color:'#ffaa00',fontStyle:'bold'});
+                    const btn=UIHelper.createButton(this,350,0,'Купить',()=>this.buyBox(i),'small',0x2ecc71);
+                    card.add([sh,bg,icon,nm,pr,btn]);
+                    y+=150;
+                });
+                this.enableScroll(y+50);
+                const bk=this.add.image(100,CONFIG.HEIGHT-40,'btn_back').setInteractive({useHandCursor:true}).setScrollFactor(0);
+                bk.setDisplaySize(280,90);
+                bk.on('pointerdown',()=>this.scene.start('MenuScene'));
+                if(!this.textures.exists('btn_back')){bk.destroy();UIHelper.createButton(this,100,CONFIG.HEIGHT-40,'← Назад',()=>this.scene.start('MenuScene'),'small',0xe74c3c).setScrollFactor(0);}
+            }
+            buyBox(i){const box=CONFIG.BOXES[i];if(saveManager.get('coins')<box.price)return;saveManager.add('coins',-box.price);saveManager.add('boxesOpened',1);this.audio.playBuy();this.scene.start('CaseOpenScene',{boxIndex:i});}
+        }
+
+        class CaseOpenScene extends Phaser.Scene {
+            constructor(){super('CaseOpenScene');}
+            init(d){this.boxIndex=d.boxIndex??0;this.box=CONFIG.BOXES[this.boxIndex];}
+            create(){
+                this.cameras.main.setBackgroundColor('#0f3460');this.audio=new AudioManager(this);this.effects=new Effects(this);
+                this.add.text(CONFIG.WIDTH/2,100,'Открытие...',{fontSize:'44px',fontFamily:'Arial',color:'#ffdd00',fontStyle:'bold',stroke:'#000',strokeThickness:5}).setOrigin(0.5);
+                this.boxSprite=this.add.image(CONFIG.WIDTH/2,CONFIG.HEIGHT/2-50,'box_'+this.box.id).setScale(2.5);
+                this.glow=this.add.circle(CONFIG.WIDTH/2,CONFIG.HEIGHT/2-50,90,this.box.color,0.3);
+                this.tweens.add({targets:this.glow,scaleX:1.6,scaleY:1.6,alpha:0.1,duration:800,yoyo:true,repeat:-1});
+                this.time.delayedCall(600,()=>this.startAnimation());
+            }
+            startAnimation(){
+                this.audio.playOpen();
+                this.tweens.chain({targets:this.boxSprite,tweens:[{x:CONFIG.WIDTH/2-15,duration:80,yoyo:true,repeat:12},{y:CONFIG.HEIGHT/2-240,duration:400,ease:'Bounce.easeOut'},{scaleX:3,scaleY:3,duration:200,yoyo:true},{alpha:0,duration:200,delay:100}],onComplete:()=>{this.glow.destroy();this.showReward();}});
+                this.effects.screenShake(7,800);
+            }
+            showReward(){
+                const x=CONFIG.WIDTH/2,y=CONFIG.HEIGHT/2;
+                const d=this.getRandomDumpling();
+                this.effects.particles(x,y,CONFIG.COLORS[d.rarity.toUpperCase()],60);
+                this.effects.confetti(x,y,50);
+                const card=this.add.container(x,y);
+                const bg=this.add.rectangle(0,0,300,220,CONFIG.COLORS[d.rarity.toUpperCase()],0.95).setStrokeStyle(3,0xffffff,0.9);
+                const img=this.add.image(0,-30,'dumpling_'+d.id).setScale(2.5);
+                const rar=this.add.text(0,55,'⭐ '+d.rarity,{fontSize:'28px',fontFamily:'Arial',color:'#fff',fontStyle:'bold',stroke:'#000',strokeThickness:4}).setOrigin(0.5);
+                card.add([bg,img,rar]);card.setScale(0);
+                this.tweens.add({targets:card,scaleX:1,scaleY:1,duration:600,ease:'Back.easeOut'});
+                saveManager.addOpened(d);
+                saveManager.add('coins',30);
+                this.audio.playCollect();
+                UIHelper.createButton(this,CONFIG.WIDTH/2,CONFIG.HEIGHT-100,'Продолжить',()=>this.scene.start('MenuScene'),'large',0x2ecc71);
+            }
+            getRandomDumpling(){const ch=this.box.chances,ra=CONFIG.RARITY_NAMES,rd=Math.random()*100;let c=0;for(let i=0;i<ch.length;i++){c+=ch[i];if(rd<c){return Phaser.Utils.Array.GetRandom(CONFIG.DUMPLINGS.filter(d=>d.rarity===ra[i]));}}return CONFIG.DUMPLINGS[0];}
+        }
+
+        class SkinsScene extends ScrollableScene {
+            constructor(){super('SkinsScene');}
+            create(){
+                this.cameras.main.setBackgroundColor('#1e1e2f');
+                this.add.text(CONFIG.WIDTH/2,40,'🧥 Скины',{fontSize:'44px',fontFamily:'Arial',color:'#fff',fontStyle:'bold',stroke:'#000',strokeThickness:5}).setOrigin(0.5);
+                this.add.text(CONFIG.WIDTH/2,80,saveManager.get('uniqueOpened')+'/'+SKINS_LIST.length,{fontSize:'24px',fontFamily:'Arial',color:'#ccc',fontStyle:'bold'}).setOrigin(0.5);
+                const col=saveManager.getCollection(),cols=6,cw=180,ch=190,sx=160,sy=130;
+                let maxY=0;
+                SKINS_LIST.forEach((s,i)=>{
+                    const cx=sx+(i%cols)*cw,cy=sy+Math.floor(i/cols)*ch;if(cy+ch>maxY)maxY=cy+ch;
+                    const op=col[s.id==='default'?0:parseInt(s.id.split('_')[1])];
+                    const eq=saveManager.get('equippedSkin')===s.id;
+                    const card=this.add.container(cx,cy);
+                    const bg=this.add.rectangle(0,0,150,170,op?CONFIG.COLORS[s.rarity.toUpperCase()]:0x333333,0.9).setStrokeStyle(3,eq?0x00ff00:op?0xffffff:0x555555);
+                    const img=this.add.image(0,-15,'runner_'+s.id).setScale(1.4).setAlpha(op?1:0.25);
+                    const rar=this.add.text(0,55,s.rarity,{fontSize:'15px',fontFamily:'Arial',color:'#ccc',fontStyle:'bold'}).setOrigin(0.5);
+                    card.add([bg,img,rar]);
+                    if(op){bg.setInteractive({useHandCursor:true});bg.on('pointerdown',()=>{saveManager.equipSkin(s.id);this.scene.restart();});}
+                    else card.add(this.add.text(0,0,'🔒',{fontSize:'38px'}).setOrigin(0.5));
+                });
+                this.enableScroll(maxY+60);
+                const bk=this.add.image(100,CONFIG.HEIGHT-40,'btn_back').setInteractive({useHandCursor:true}).setScrollFactor(0);
+                bk.setDisplaySize(280,90);
+                bk.on('pointerdown',()=>this.scene.start('MenuScene'));
+                if(!this.textures.exists('btn_back')){bk.destroy();UIHelper.createButton(this,100,CONFIG.HEIGHT-40,'← Назад',()=>this.scene.start('MenuScene'),'small',0xe74c3c).setScrollFactor(0);}
+            }
+        }
+
+        class RunnerScene extends Phaser.Scene {
+            constructor(){super('RunnerScene');}
+            create(){
+                this.cameras.main.setBackgroundColor('#87CEEB');
+                this.add.image(CONFIG.WIDTH/2,CONFIG.HEIGHT/2,'bg_runner');
+                this.audio=new AudioManager(this);this.effects=new Effects(this);
+                this.gameSpeed=320;this.score=0;this.isAlive=true;this.jumpCount=0;this.lastRewardScore=0;
+                const skinId=saveManager.get('equippedSkin')||'default';
+                this.ground=this.add.tileSprite(CONFIG.WIDTH/2,CONFIG.HEIGHT-30,CONFIG.WIDTH,60,'ground');
+                this.physics.add.existing(this.ground,true);
+                this.ground.body.setSize(CONFIG.WIDTH,30);this.ground.body.setOffset(0,30);
+                this.runner=this.physics.add.sprite(150,CONFIG.HEIGHT-100,'runner_'+skinId).setScale(1.2);
+                this.runner.setCollideWorldBounds(true);
+                this.runner.body.setSize(50,60);this.runner.body.setOffset(7,4);
+                this.physics.add.collider(this.runner,this.ground);
+                this.obstacles=this.physics.add.group();
+                this.time.addEvent({delay:1600,callback:this.spawnObstacle,callbackScope:this,loop:true});
+                this.cursors=this.input.keyboard.createCursorKeys();this.spaceKey=this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+                this.input.on('pointerdown',()=>this.jump());
+                this.scoreText=this.add.text(20,20,'Score: 0',{fontSize:'32px',fontFamily:'Arial',color:'#000',fontStyle:'bold',stroke:'#fff',strokeThickness:4});
+                this.coinText=this.add.text(CONFIG.WIDTH-20,20,'💰 '+saveManager.get('coins'),{fontSize:'28px',fontFamily:'Arial',color:'#ffaa00',fontStyle:'bold',stroke:'#000',strokeThickness:4}).setOrigin(1,0);
+            }
+            jump(){if(!this.isAlive)return;if(this.runner.body.touching.down){this.runner.setVelocityY(-500);this.audio.playJump();this.jumpCount++;}}
+            spawnObstacle(){
+                if(!this.isAlive)return;
+                const obs=this.obstacles.create(CONFIG.WIDTH+50,CONFIG.HEIGHT-60,'obs_'+Phaser.Math.Between(0,4));
+                obs.setVelocityX(-this.gameSpeed);obs.setImmovable(true);obs.body.allowGravity=false;
+                obs.setScale(1.3);
+                obs.body.setSize(35,45);obs.body.setOffset(8,8);
+            }
+            update(time,delta){
+                if(!this.isAlive)return;
+                this.gameSpeed+=0.1;this.ground.tilePositionX+=this.gameSpeed*delta/1000;this.score+=delta*this.gameSpeed/5000;
+                const cs=Math.floor(this.score);this.scoreText.setText('Score: '+cs);
+                if(cs>0&&cs%250===0&&cs!==this.lastRewardScore){this.lastRewardScore=cs;saveManager.add('coins',15);this.coinText.setText('💰 '+saveManager.get('coins'));this.effects.floatingText(CONFIG.WIDTH/2,CONFIG.HEIGHT/2,'+15 💰','#ffdd00');this.audio.playCollect();}
+                if(this.cursors.up.isDown||this.spaceKey.isDown)this.jump();
+                this.physics.overlap(this.runner,this.obstacles,this.die,null,this);
+                this.obstacles.getChildren().forEach(o=>{if(o.x<-100)o.destroy();});
+            }
+            die(){
+                this.isAlive=false;this.physics.pause();this.audio.playDeath();
+                saveManager.add('runnerGames',1);if(this.score>saveManager.get('runnerHighscore'))saveManager.set('runnerHighscore',Math.floor(this.score));saveManager.add('runnerJumps',this.jumpCount);
+                this.add.rectangle(CONFIG.WIDTH/2,CONFIG.HEIGHT/2,CONFIG.WIDTH,CONFIG.HEIGHT,0x000000,0.7);
+                this.add.text(CONFIG.WIDTH/2,CONFIG.HEIGHT/2-70,'Game Over',{fontSize:'56px',fontFamily:'Arial',color:'#ff4444',fontStyle:'bold',stroke:'#000',strokeThickness:8}).setOrigin(0.5);
+                this.add.text(CONFIG.WIDTH/2,CONFIG.HEIGHT/2,'Score: '+Math.floor(this.score),{fontSize:'40px',fontFamily:'Arial',color:'#fff',fontStyle:'bold',stroke:'#000',strokeThickness:5}).setOrigin(0.5);
+                UIHelper.createButton(this,CONFIG.WIDTH/2,CONFIG.HEIGHT/2+100,'🔄 Заново',()=>this.scene.restart(),'medium',0x27ae60);
+                UIHelper.createButton(this,CONFIG.WIDTH/2,CONFIG.HEIGHT/2+180,'🏠 Меню',()=>this.scene.start('MenuScene'),'medium',0xe74c3c);
+            }
+        }
+
+        class AchievementsScene extends ScrollableScene {
+            constructor(){super('AchievementsScene');}
+            create(){
+                this.cameras.main.setBackgroundColor('#1a1a2e');
+                this.add.text(CONFIG.WIDTH/2,40,'🏆 Достижения',{fontSize:'44px',fontFamily:'Arial',color:'#fff',fontStyle:'bold',stroke:'#000',strokeThickness:5}).setOrigin(0.5);
+                let y=120;
+                CONFIG.ACHIEVEMENTS.forEach(a=>{
+                    const un=a.check(saveManager.data)||saveManager.data.achievements[a.id];
+                    const card=this.add.container(CONFIG.WIDTH/2,y);
+                    card.add([this.add.rectangle(3,3,1000,75,0x000000,0.3),this.add.rectangle(0,0,1000,75,un?0x4caf50:0x555555,0.9).setStrokeStyle(2,0xffffff,0.7),this.add.text(-430,-15,a.name,{fontSize:'24px',fontFamily:'Arial',color:'#fff',fontStyle:'bold'}),this.add.text(-430,14,a.desc,{fontSize:'18px',fontFamily:'Arial',color:'#ddd'})]);
+                    if(un&&!saveManager.data.achievements[a.id]){saveManager.data.achievements[a.id]=true;saveManager.save();}
+                    y+=90;
+                });
+                this.enableScroll(y+60);
+                const bk=this.add.image(100,CONFIG.HEIGHT-40,'btn_back').setInteractive({useHandCursor:true}).setScrollFactor(0);
+                bk.setDisplaySize(280,90);
+                bk.on('pointerdown',()=>this.scene.start('MenuScene'));
+                if(!this.textures.exists('btn_back')){bk.destroy();UIHelper.createButton(this,100,CONFIG.HEIGHT-40,'← Назад',()=>this.scene.start('MenuScene'),'small',0xe74c3c).setScrollFactor(0);}
+            }
+        }
+
+        class DailyRewardScene extends Phaser.Scene {
+            constructor(){super('DailyRewardScene');}
+            create(){
+                this.cameras.main.setBackgroundColor('#16213e');
+                this.add.text(CONFIG.WIDTH/2,60,'🎁 Ежедневная награда',{fontSize:'44px',fontFamily:'Arial',color:'#fff',fontStyle:'bold',stroke:'#000',strokeThickness:5}).setOrigin(0.5);
+                const today=new Date().toDateString(),lastDate=saveManager.get('lastLoginDate');
+                if(lastDate!==today){const y=new Date(Date.now()-86400000).toDateString();saveManager.set('loginStreak',lastDate===y?saveManager.get('loginStreak')+1:1);saveManager.set('lastLoginDate',today);}
+                const day=saveManager.get('loginStreak')%30||1,reward=CONFIG.DAILY_REWARDS[(day-1)%30],already=saveManager.get('dailyClaimed')?.[day]||false;
+                this.add.text(CONFIG.WIDTH/2,180,'День '+day,{fontSize:'54px',fontFamily:'Arial',color:'#ffdd00',fontStyle:'bold',stroke:'#000',strokeThickness:6}).setOrigin(0.5);
+                this.add.text(CONFIG.WIDTH/2,280,reward.coins?reward.coins+' 💰':'Коробка: '+reward.box,{fontSize:'38px',fontFamily:'Arial',color:'#fff',fontStyle:'bold',stroke:'#000',strokeThickness:3}).setOrigin(0.5);
+                if(already){this.add.text(CONFIG.WIDTH/2,380,'✅ Уже получено',{fontSize:'32px',fontFamily:'Arial',color:'#4caf50',fontStyle:'bold'}).setOrigin(0.5);}
+                else{UIHelper.createButton(this,CONFIG.WIDTH/2,380,'🎁 Забрать',()=>{if(saveManager.get('dailyClaimed')?.[day])return;if(reward.coins)saveManager.add('coins',reward.coins);else{const bi=CONFIG.BOXES.findIndex(b=>b.id===reward.box);if(bi>=0)this.scene.start('CaseOpenScene',{boxIndex:bi});}const c=saveManager.get('dailyClaimed')||{};c[day]=true;saveManager.set('dailyClaimed',c);this.scene.start('MenuScene');},'large',0xf1c40f);}
+                const bk=this.add.image(100,CONFIG.HEIGHT-40,'btn_back').setInteractive({useHandCursor:true});
+                bk.setDisplaySize(280,90);
+                bk.on('pointerdown',()=>this.scene.start('MenuScene'));
+                if(!this.textures.exists('btn_back')){bk.destroy();UIHelper.createButton(this,CONFIG.WIDTH/2,CONFIG.HEIGHT-80,'← Назад',()=>this.scene.start('MenuScene'),'medium',0xe74c3c);}
+            }
+        }
+
+        class SettingsScene extends Phaser.Scene {
+            constructor(){super('SettingsScene');}
+            create(){
+                this.cameras.main.setBackgroundColor('#1a1a2e');
+                this.add.text(CONFIG.WIDTH/2,80,'⚙ Настройки',{fontSize:'48px',fontFamily:'Arial',color:'#fff',fontStyle:'bold',stroke:'#000',strokeThickness:6}).setOrigin(0.5);
+                const mBtn=UIHelper.createButton(this,CONFIG.WIDTH/2,260,'🎵 Музыка: ВКЛ',()=>{const e=!saveManager.get('settings').music;saveManager.set('settings',{...saveManager.get('settings'),music:e});mBtn.list[3].setText('🎵 Музыка: '+(e?'ВКЛ':'ВЫКЛ'));},'medium',0x3498db);
+                const sBtn=UIHelper.createButton(this,CONFIG.WIDTH/2,380,'🔊 Звуки: ВКЛ',()=>{const e=!saveManager.get('settings').sfx;saveManager.set('settings',{...saveManager.get('settings'),sfx:e});sBtn.list[3].setText('🔊 Звуки: '+(e?'ВКЛ':'ВЫКЛ'));},'medium',0x3498db);
+                const bk=this.add.image(100,CONFIG.HEIGHT-40,'btn_back').setInteractive({useHandCursor:true});
+                bk.setDisplaySize(280,90);
+                bk.on('pointerdown',()=>this.scene.start('MenuScene'));
+                if(!this.textures.exists('btn_back')){bk.destroy();UIHelper.createButton(this,CONFIG.WIDTH/2,CONFIG.HEIGHT-80,'← Назад',()=>this.scene.start('MenuScene'),'medium',0xe74c3c);}
+            }
+        }
+
+        new Phaser.Game({
+            type:Phaser.AUTO,width:CONFIG.WIDTH,height:CONFIG.HEIGHT,parent:'game-container',
+            scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH},
+            scene:[BootScene,MenuScene,ShopScene,CaseOpenScene,SkinsScene,RunnerScene,AchievementsScene,DailyRewardScene,SettingsScene],
+            physics:{default:'arcade',arcade:{gravity:{y:900},debug:false}},backgroundColor:'#1a1a2e'
+        });
+    </script>
+</body>
+</html>
